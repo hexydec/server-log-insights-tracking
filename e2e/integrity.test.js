@@ -3,7 +3,7 @@ import path from "path";
 
 const ORIGIN = "https://site.example.com";
 
-// the checks are loaded from source, so what is asserted is the shipped behaviour and not a copy of it
+// load a page that runs the given module
 const load = async (page, body) => {
 	await page.route(ORIGIN + "/**", route => route.fulfill({
 		contentType: "text/html",
@@ -37,7 +37,7 @@ test.describe("cross surface integrity", () => {
 				worker.onmessage = e => {
 					const main = props();
 
-					// the same comparison the worker check makes, a null on either side counts either way
+					// list the values that differ
 					resolve(Object.keys(main).filter(key => main[key] !== null && e.data[key] !== null && main[key] !== e.data[key]));
 				};
 				worker.onerror = () => resolve("the worker did not start");
@@ -45,8 +45,7 @@ test.describe("cross surface integrity", () => {
 			});
 		`);
 
-		// the language is left out because the test browser emulates a page locale its workers do not inherit,
-		// which is the very inconsistency the check exists to catch
-		expect(Array.isArray(result) ? result.filter(key => key !== "l") : result).toEqual([]);
+		// ignore the language and user agent, firefox workers don't inherit the emulated values
+		expect(Array.isArray(result) ? result.filter(key => !["l", "u"].includes(key)) : result).toEqual([]);
 	});
 });

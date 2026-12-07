@@ -36,52 +36,39 @@
 			</tr>
 		</table>
 		<script type="module">
-			import {tests, corroborate} from "../src/robots.js";
-			document.addEventListener("DOMContentLoaded", async () => {
+			import {run, corroborate} from "../src/robots.js";
+			document.addEventListener("DOMContentLoaded", () => {
 				const table = document.getElementById("table"),
-					proms = [],
-					keys = Object.keys(tests),
 					start = performance.now();
 
-				// a check that throws has failed
-				keys.forEach(key => {
-					try {
-						proms.push(tests[key]());
-					} catch (e) {
-						proms.push(false);
-					}
-				});
-				Promise.all(proms).then(values => {
+				// run the checks
+				run().then(output => {
 					const time = performance.now() - start,
-						failed = [];
+						keys = Object.keys(output.results);
 
-					// list each check, one that could not run does not count either way
-					values.forEach((item, i) => {
+					// list each check
+					keys.forEach(key => {
 						const row = document.createElement("tr"),
 							test = document.createElement("td"),
 							result = document.createElement("td"),
 							counts = document.createElement("td"),
-							skipped = item === null || item === undefined,
-							weak = corroborate.includes(keys[i]);
-						if (!skipped && !item) {
-							failed.push(keys[i]);
-						}
-						test.innerText = keys[i];
-						result.innerText = skipped ? "Unavailable" : (item ? "Pass" : "Fail");
-						counts.innerText = skipped || item ? "" : (weak ? "Needs corroborating" : "Conclusive");
+							item = output.results[key],
+							failed = output.failed.includes(key);
+						test.innerText = key;
+						result.innerText = item === null ? "Unavailable" : (failed ? "Fail" : "Pass");
+						counts.innerText = failed ? (corroborate.includes(key) ? "Needs corroborating" : "Conclusive") : "";
 						row.appendChild(test);
 						row.appendChild(result);
 						row.appendChild(counts);
 						table.appendChild(row);
 					});
 
-					// a conclusive check convicts by itself, the circumstantial ones only once they agree with each other
+					// show the verdict and how long the checks took
 					const target = document.getElementsByClassName("bot__result")[0],
-						isrobot = failed.some(key => !corroborate.includes(key)) || failed.length > 1,
 						summary = document.createElement("p");
-					target.textContent = isrobot ? "a Robot" : "Human";
-					target.classList.add("bot__result--" + (isrobot ? "robot" : "human"));
-					summary.innerText = failed.length + " of " + keys.length + " checks failed, completed in " + (time / 1000) + "s";
+					target.textContent = output.robot ? "a Robot" : "Human";
+					target.classList.add("bot__result--" + (output.robot ? "robot" : "human"));
+					summary.innerText = output.failed.length + " of " + keys.length + " checks failed, completed in " + (time / 1000) + "s";
 					table.after(summary);
 				});
 			});

@@ -3,6 +3,15 @@ import props from "./worker.js";
 const ua = navigator.userAgent.toLowerCase(),
 	mobile = ua.includes("android") || ua.includes("iphone");
 
+// get the main thread's meta data once
+let collected = null;
+const local = () => {
+	if (collected === null) {
+		collected = props();
+	}
+	return collected;
+};
+
 const funcs = {
 
 	// check is not PhantomJS
@@ -11,33 +20,29 @@ const funcs = {
 	// check not reporting a web driver
 	webdriver: () => !navigator.webdriver,
 
-	// stealth tooling deletes or redefines the flag, which leaves it assignable
+	// check the webdriver getter is native
 	writable: () => {
-		let value = false;
-		if (!navigator.webdriver && !Object.prototype.hasOwnProperty.call(navigator, "webdriver")) {
-			try {
-				navigator.webdriver = 1;
-				value = navigator.webdriver !== 1;
-				delete navigator.webdriver;
-
-			// a real browser only has a getter, so assigning to it throws under strict mode
-			} catch (e) {
-				value = true;
-			}
+		const desc = Object.getOwnPropertyDescriptor(Navigator.prototype, "webdriver");
+		let value = null;
+		if (desc !== undefined) {
+			value = !Object.prototype.hasOwnProperty.call(navigator, "webdriver")
+				&& desc.set === undefined
+				&& typeof desc.get === "function"
+				&& /\{\s*\[native code\]\s*\}$/.test(desc.get.toString());
 		}
 		return value;
 	},
 
-	// look for the globals the drivers leave behind
+	// check for selenium globals
 	selenium: () => {
 		const names = ["__driver_evaluate", "__webdriver_evaluate", "__selenium_evaluate", "__fxdriver_evaluate", "__driver_unwrapped", "__webdriver_unwrapped", "__selenium_unwrapped", "__fxdriver_unwrapped", "_Selenium_IDE_Recorder", "_selenium", "calledSelenium", "$cdc_asdjflasutopfhvcZLmcfl_", "$chrome_asyncScriptInfo", "__$webdriverAsyncExecutor", "webdriver", "__webdriverFunc", "domAutomation", "__lastWatirPrompt", "__webdriver_script_fn", "_WEBDRIVER_ELEM_CACHE"];
 		return !names.some(item => item in window) && !document.__webdriver_script_fn;
 	},
 
-	// playwright binds these into the page to run its own scripts
+	// check for playwright globals
 	playwright: () => !("__pwInitScripts" in window) && !("__playwright__binding__" in window),
 
-	// the console formats error stacks through this hook, which only runs with a debugger attached
+	// check no debugger is attached
 	cdp: () => {
 		let value = null;
 		try {
@@ -56,10 +61,10 @@ const funcs = {
 		return value;
 	},
 
-	// a desktop chromium build always exposes this, android webviews ship the user agent without it
+	// check desktop chromium has window.chrome
 	chrome: () => (ua.includes("chrome/") || ua.includes("chromium/") || ua.includes("edg/")) && !mobile ? "chrome" in window : null,
 
-	// automation usually patches the page it was injected into, a fresh frame reports the real values
+	// check navigator matches a fresh frame
 	iframe: () => {
 		let value = null;
 		if (document.body !== null) {
@@ -80,23 +85,6 @@ const funcs = {
 		return value;
 	},
 
-	// check the name of the graphics renderer is not a software renderer
-	accelerated: () => {
-		const gl = document.createElement("canvas").getContext("webgl");
-		let value = null;
-		if (gl) {
-
-			// the plain RENDERER parameter is masked to a generic name, the driver needs the debug extension
-			const info = gl.getExtension("WEBGL_debug_renderer_info"),
-				renderer = info === null ? null : gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
-			if (renderer) {
-				const name = renderer.toLowerCase();
-				value = !["software", "mesa offscreen", "swiftshader", "llvmpipe", "softpipe", "vmware"].some(item => name.includes(item));
-			}
-		}
-		return value;
-	},
-
 	// check for tampering
 	tampering: () => {
 		let value = null;
@@ -104,10 +92,10 @@ const funcs = {
 			const proto = WebGLRenderingContext.prototype,
 				target = proto.getParameter;
 
-			// a native method has no prototype property, reports itself as native code, and sits on the prototype
+			// check getParameter looks native
 			value = !Object.prototype.hasOwnProperty.call(target, "prototype") && target.toString().replace(/[\n\r\t ]+/g, " ") === "function getParameter() { [native code] }" && Object.getOwnPropertyDescriptor(proto, "getParameter") !== undefined;
 
-			// a native method throws a TypeError called on the wrong object, and again as a constructor
+			// check getParameter throws like a native method
 			if (value) {
 				value = [() => target.call({}), () => new target()].every(item => {
 					let threw = false;
@@ -126,25 +114,29 @@ const funcs = {
 	// check that worker meta data matches the main machine
 	worker: () => {
 
-		// the check resolves its result, rejecting would abandon every other check
+		// resolve the result, never reject
 		return new Promise(resolve => {
 			try {
-				// the worker runs the same collector as the main thread, so the two are always comparable
-				// worker.js is stringified into the blob, so it must only ever reference globals
+				// run the collector in a worker
 				const code = "self.postMessage((" + props + ")())",
 					blob = new Blob([code], {type: "application/javascript"}),
 					url = URL.createObjectURL(blob),
 					worker = new Worker(url),
 
-					// release the blob and answer the check
+					// clean up and resolve
 					done = pass => {
+						clearTimeout(timer);
+						worker.terminate();
 						URL.revokeObjectURL(url);
 						resolve(pass);
-					};
+					},
+
+					// give up after 3 seconds
+					timer = setTimeout(() => done(null), 3000);
 
 				// compare the worker's meta data against the main thread
 				worker.onmessage = e => {
-					let obj = props(),
+					let obj = local(),
 						pass = true;
 					for (let key in obj) {
 						if (obj[key] !== null && e.data[key] !== null && obj[key] !== e.data[key]) {
@@ -155,27 +147,38 @@ const funcs = {
 					done(pass);
 				};
 
-				// a worker blocked by a content security policy errors, or never answers, which proves nothing
+				// a blocked worker proves nothing
 				worker.onerror = () => done(null);
-				setTimeout(() => done(null), 3000);
 			} catch (e) {
 				resolve(null);
 			}
 		});
+	},
+
+	// check the graphics renderer is not a software renderer
+	accelerated: () => {
+		const renderer = local().r;
+		let value = null;
+		if (renderer) {
+			const name = renderer.toLowerCase();
+			value = !["software", "mesa offscreen", "swiftshader", "llvmpipe", "softpipe", "vmware"].some(item => name.includes(item));
+		}
+		return value;
 	}
 };
 
-// the automation markers are conclusive on their own, the hardware ones are circumstantial and need corroborating
+// checks that need another failure to count
 const soft = ["tampering", "accelerated"];
 
 export const tests = funcs;
 export const corroborate = soft;
 
-export default () => {
+// run every check and work out the verdict
+export const run = () => {
 	const keys = Object.keys(funcs),
 		proms = [];
 
-	// collect the checks, one that throws has failed
+	// collect the checks, a throw counts as a fail
 	keys.forEach(key => {
 		try {
 			proms.push(funcs[key]());
@@ -184,11 +187,19 @@ export default () => {
 		}
 	});
 
-	// gather the checks that failed, one that could not run returns null and does not count either way
+	// gather the failed checks, null is ignored
 	return Promise.all(proms).then(values => {
-		const failed = keys.filter((key, i) => values[i] !== null && values[i] !== undefined && !values[i]);
+		const results = {},
+			failed = keys.filter((key, i) => values[i] !== null && values[i] !== undefined && !values[i]);
+		keys.forEach((key, i) => results[key] = values[i] ?? null);
 
-		// a conclusive check convicts by itself, the circumstantial ones only once they agree with each other
-		return failed.some(key => !soft.includes(key)) || failed.length > 1;
+		// robot if a hard check fails, or more than one soft check
+		return {
+			results: results,
+			failed: failed,
+			robot: failed.some(key => !soft.includes(key)) || failed.length > 1
+		};
 	});
-}
+};
+
+export default () => run().then(item => item.robot);

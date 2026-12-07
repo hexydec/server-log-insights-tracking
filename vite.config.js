@@ -1,10 +1,10 @@
 import {defineConfig} from "vite";
-import {resolve} from "path";
+import {fileURLToPath} from "url";
 
 export default defineConfig({
 	build: {
 		lib: {
-			entry: resolve(__dirname, "src/build.js"),
+			entry: fileURLToPath(new URL("src/build.js", import.meta.url)),
 			formats: ["es"],
 			fileName: () => "server-log-insights-tracking.js"
 		},

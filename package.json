@@ -2,12 +2,15 @@
 	"name": "server-log-insights-tracking",
 	"version": "1.0.0",
 	"description": "Tracking code for use with Server Log Insights",
-	"main": "index.js",
+	"type": "module",
+	"main": "src/tracking.js",
+	"exports": {
+		".": "./src/tracking.js"
+	},
 	"scripts": {
 		"build": "vite build",
 		"dev": "vite build --watch",
-		"test": "npx playwright test",
-		"test:nogpu": "$env:LIBGL_ALWAYS_SOFTWARE=1; npx playwright test"
+		"test": "npx playwright test"
 	},
 	"repository": {
 		"type": "git",
@@ -27,12 +30,12 @@
 	"homepage": "https://github.com/hexydec/server-log-insights-tracking#readme",
 	"dependencies": {},
 	"devDependencies": {
-		"@playwright/test": "^1.63.0",
-		"@types/node": "^26.6.1",
-		"puppeteer": "^25.11.0",
+		"@playwright/test": "^1.65.1",
+		"@types/node": "^26.6.11",
+		"puppeteer": "^25.19.0",
 		"puppeteer-extra": "^3.3.6",
 		"puppeteer-extra-plugin-stealth": "^2.11.2",
-		"terser": "^5.51.2",
-		"vite": "^8.3.0"
+		"terser": "^5.51.4",
+		"vite": "^8.4.0"
 	}
 }
