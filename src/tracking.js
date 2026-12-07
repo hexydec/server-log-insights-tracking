@@ -1,110 +1,146 @@
 import robot from "./robots.js";
 
-export default async base => {
+// get the external link that was clicked
+export const outbound = e => {
 
-	// setup variables
-	let key = "slid",
-		url = (base || "/") + key + ".json?",
-		sent = false,
-		win = window,
-		doc = document,
+	// find the clicked link
+	const link = e.composedPath().find(item => ["A", "AREA"].includes(item.tagName));
+	let value = {};
 
-		// return data
-		params = {
-			e: "init", // event
-			u: localStorage.getItem(key), // userid
-			s: location.pathname + location.search, // the current scriptname
-			w: screen.width, // width
-			h: screen.height, // height
-			l: navigator.language, // language
-			v: "h", // visitor - overwritten when the robot checks resolve
-			z: Intl.DateTimeFormat().resolvedOptions().timeZone,
-			f: 0, // first - set to 1 below when the user ID has to be generated
-			d: 0 // duration - declared here so it precedes n in the querystring
-			// n: null // navigation - external link address
+	// check the click leaves the page for another site
+	if (link !== undefined && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.shiftKey
+		&& (link.target === "" || link.target === "_self")
+		&& link.hostname && link.hostname !== location.hostname) {
+		value = {n: link.href};
+	}
+	return value;
+};
+
+export default (options = {}) => {
+	let settings = {
+			expires: 365, // days the userID lasts
+			post: false, // post to slid.php instead of requesting slid.json
+			url: "/slid." + (options.post ? "php" : "json"), // the endpoint
+			key: "slid", // storage key
+			...options
 		},
+		user = null, // the userID
+		first = 0, // first visit
+		cached = null; // robot verdict from an earlier page
 
-		// build the querystring
-		query = params => url + (new URLSearchParams(params)).toString(),
+	// get the userID from local storage, or generate
+	try {
+		const created = localStorage.getItem(settings.key + "-created");
+		cached = sessionStorage.getItem(settings.key);
+		user = localStorage.getItem(settings.key);
 
-		// request the page makes while it is still alive
-		send = target => fetch(target, {
-			method: "HEAD",
-			credentials: "omit",
-			keepalive: true
-		}),
-		navigate = () => {
+		// create a new userID if there isn't one or it has expired
+		if (user === null || (created !== null && Number(created) + settings.expires * 86400000 < Date.now())) {
+			first = user === null ? 1 : 0;
+			user = crypto.randomUUID();
+			localStorage.setItem(settings.key, user);
+			localStorage.setItem(settings.key + "-created", Date.now());
 
-			// the page can be hidden and restored many times, only send once per departure
-			if (!sent) {
-				sent = true;
-				elapsed += performance.now() - loaded;
-				params.e = "navigate";
-				params.d = Math.round(elapsed / 1000); // rounded, as flooring loses half a second on every view
-				beacon(params);
-
-				// clear the link so it is not repeated on the next departure
-				delete params.n;
-			}
-		},
-
-		// final request, must survive the page being torn down, with fallback
-		beacon = params => {
-			const target = query(params);
-			if (!navigator.sendBeacon || !navigator.sendBeacon(target)) {
-				send(target);
-			}
-		},
-		loaded = 0, // timing, measured from when the page started loading
-		elapsed = 0, // running total of visible time, in milliseconds
-		observer = new PerformanceObserver(entryList => {
-			const entry = entryList.getEntries()[0];
-			params.i = entry.domInteractive / 1000; // initial load
-			params.t = entry.domComplete / 1000; // total load
-		});
-
-	// generate random identifier, if there wasn't one stored then this is the user's first visit
-	if (params.u === null) {
-		params.u = crypto.randomUUID();
-		params.f = 1;
-		localStorage.setItem(key, params.u);
+		// add a created date to an existing ID without one
+		} else if (created === null) {
+			localStorage.setItem(settings.key + "-created", Date.now());
+		}
+	} catch (e) {
+		user = null;
 	}
 
-	// retrieve load times
-	observer.observe({type: "navigation", buffered: true});
+	// if we have a userID
+	if (user !== null) {
 
-	// remember which external link we clicked
-	win.addEventListener("click", e => {
+		// setup variables
+		let sent = false,
+			win = window,
+			doc = document,
+			landing = !doc.referrer || new URL(doc.referrer).hostname !== location.hostname, // first page of the visit
 
-		// composedPath() reaches inside shadow roots, which closest() cannot see out of
-		const link = e.composedPath().find(item => ["A", "AREA"].includes(item.tagName));
+			// parameters sent with every request
+			params = {
+				e: "init", // event
+				u: user, // userid
+				s: location.pathname + location.search, // the current scriptname
+				l: navigator.language, // language
+				f: first // first visit
+				// v: visitor, added once the robot checks resolve
+			},
+			times = {}, // load times
+			exit = {}, // external link clicked
 
-		// a modified click or a new tab leaves the page in place, so there is no departure to attribute it to
-		if (link !== undefined && !e.ctrlKey && !e.metaKey && !e.shiftKey
-			&& (link.target === "" || link.target === "_self")
-			&& link.hostname && link.hostname !== location.hostname) {
-			params.n = link.href;
-		}
-	});
+			// send a request
+			send = data => fetch(settings.post ? settings.url : settings.url + "?" + new URLSearchParams(data), {
+				method: settings.post ? "POST" : "HEAD",
+				body: settings.post ? new URLSearchParams(data) : null,
+				credentials: "omit",
+				keepalive: true
+			}),
+			navigate = () => {
 
-	// fires when backgrounding, switching tabs, or navigating away
-	doc.addEventListener("visibilitychange", () => {
-		if (doc.visibilityState === "hidden") {
-			navigate();
+				// send the navigate event once per departure
+				if (!sent) {
+					sent = true;
+					elapsed += performance.now() - loaded;
+					send({...params, e: "navigate", ...times, d: Math.round(elapsed / 1000), ...exit});
+
+					// clear the clicked link
+					exit = {};
+				}
+			},
+			loaded = 0, // when the page became visible
+			elapsed = 0, // visible time in milliseconds
+			observer = new PerformanceObserver(entryList => {
+				const entry = entryList.getEntries()[0];
+
+				// store the load times
+				times = {
+					i: Math.round(entry.domInteractive) / 1000,
+					t: Math.round(entry.domComplete) / 1000
+				};
+			});
+
+		// retrieve load times
+		observer.observe({type: "navigation", buffered: true});
+
+		// remember which external link was clicked
+		win.addEventListener("click", e => exit = outbound(e));
+
+		// send on hide, restart the timer on show
+		doc.addEventListener("visibilitychange", () => {
+			if (doc.visibilityState === "hidden") {
+				navigate();
+			} else {
+				loaded = performance.now();
+				sent = false;
+			}
+		});
+
+		// send when the page is unloaded
+		win.addEventListener("pagehide", navigate);
+
+		// reuse the session's verdict
+		if (!landing && cached !== null) {
+			params.v = cached;
+
+		// run the robot checks
 		} else {
-			loaded = performance.now();
-			sent = false;
+			robot().then(isRobot => {
+				params.v = isRobot ? "r" : "h";
+
+				// cache the verdict
+				try {
+					sessionStorage.setItem(settings.key, params.v);
+				} catch (e) {
+
+				}
+
+				// send the init event
+				if (landing && !sent) {
+					send(params);
+				}
+			});
 		}
-	});
-
-	// catches the cases visibilitychange misses, and is bfcache safe
-	win.addEventListener("pagehide", navigate);
-
-	// run the robot checks last, they are slow and must not hold up the listeners
-	params.v = await robot().catch(() => false) ? "r" : "h";
-
-	// make request so we can pick it up in the server logs, unless the visitor already left
-	if (!sent && (!doc.referrer || new URL(doc.referrer).hostname !== location.hostname)) {
-		send(query(params));
 	}
 };

@@ -1,22 +1,16 @@
 import {test, expect} from "@playwright/test";
+import path from "path";
 
 const ORIGIN = "https://site.example.com";
 
-// the handler is lifted out of tracking.js so the cases can be driven without a beacon or a server
-const HANDLER = `
-	window.captured = undefined;
-	window.addEventListener("click", e => {
-		const link = e.composedPath().find(item => ["A", "AREA"].includes(item.tagName));
-		if (link !== undefined && !e.ctrlKey && !e.metaKey && !e.shiftKey
-			&& (link.target === "" || link.target === "_self")
-			&& link.hostname && link.hostname !== location.hostname) {
-			window.captured = link.href;
-		}
-	});
+// record what outbound() returns for each click
+const HANDLER = `<script type="module">
+	import {outbound} from "/src/tracking.js";
+	window.addEventListener("click", e => window.captured = outbound(e).n);
 
-	// the capture phase runs before any anchor is followed, so the page stays put and keeps the result
-	document.addEventListener("click", e => e.preventDefault(), true);
-`;
+	// cancel every click so the page stays put
+	window.addEventListener("click", e => e.preventDefault());
+<\/script>`;
 
 const PAGE = `<!DOCTYPE html><html><body>
 	<a id="plain" href="https://external.example.com/a/b?c=d#e">plain <span id="child">child</span></a>
@@ -24,6 +18,7 @@ const PAGE = `<!DOCTYPE html><html><body>
 	<a id="absolute" href="${ORIGIN}/internal">internal absolute</a>
 	<a id="blank" href="https://external.example.com/blank" target="_blank">blank</a>
 	<a id="self" href="https://external.example.com/self" target="_self">self</a>
+	<a id="cancelled" href="https://external.example.com/cancelled" onclick="event.preventDefault()">cancelled</a>
 	<a id="mail" href="mailto:someone@example.com">mail</a>
 	<a id="frag" href="#top">fragment</a>
 	<a id="bare">no href</a>
@@ -35,13 +30,16 @@ const PAGE = `<!DOCTYPE html><html><body>
 		const root = document.getElementById("host").attachShadow({mode: "open"});
 		root.innerHTML = '<a id="shadow" href="https://external.example.com/shadow">shadow <b id="shadowchild">child</b></a>';
 	<\/script>
+	${HANDLER}
 </body></html>`;
 
 const load = async page => {
 
-	// a real origin so relative hrefs resolve and location.hostname is meaningful
+	// serve the page and the source files
 	await page.route(ORIGIN + "/**", route => route.fulfill({contentType: "text/html", body: PAGE}));
-	await page.addInitScript(HANDLER);
+	await page.route(ORIGIN + "/src/*", route => route.fulfill({
+		path: path.join("src", path.basename(new URL(route.request().url()).pathname))
+	}));
 	await page.goto(ORIGIN + "/");
 };
 
@@ -52,7 +50,7 @@ const clicked = async (page, selector, opts) => {
 	return page.evaluate(() => window.captured);
 };
 
-// an area has no layout box to aim at, so the event is dispatched onto it directly
+// dispatch a click onto an element and read back what the handler recorded
 const dispatched = async (page, selector) => {
 	await page.evaluate(() => window.captured = undefined);
 	await page.locator(selector).dispatchEvent("click");
@@ -103,6 +101,18 @@ test.describe("outbound link capture", () => {
 		await load(page);
 		expect(await clicked(page, "#plain", {modifiers: ["ControlOrMeta"]})).toBeUndefined();
 		expect(await clicked(page, "#plain", {modifiers: ["Shift"]})).toBeUndefined();
+	});
+
+	test("ignores a link whose click the page cancelled", async ({page}) => {
+		await load(page);
+		expect(await clicked(page, "#cancelled")).toBeUndefined();
+	});
+
+	test("clears an external link when a later click keeps the visitor on the site", async ({page}) => {
+		await load(page);
+		expect(await clicked(page, "#plain")).toBe("https://external.example.com/a/b?c=d#e");
+		await page.locator("#relative").click();
+		expect(await page.evaluate(() => window.captured)).toBeUndefined();
 	});
 
 	test("ignores an svg link, which has no string href", async ({page}) => {

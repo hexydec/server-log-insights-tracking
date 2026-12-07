@@ -1,0 +1,25 @@
+{
+	"name": "hexydec/server-log-insights-tracking",
+	"description": "Writes Server Log Insights beacons to their own log",
+	"type": "library",
+	"license": "MIT",
+	"authors": [
+		{
+			"name": "Hexydec"
+		}
+	],
+	"require": {
+		"php": ">=8.4"
+	},
+	"autoload": {
+		"psr-4": {
+			"hexydec\\serverloginsights\\tracking\\": "src/"
+		}
+	},
+	"scripts": {
+		"test": "@php vendor/bin/phpunit"
+	},
+	"require-dev": {
+		"phpunit/phpunit": "^13.0"
+	}
+}

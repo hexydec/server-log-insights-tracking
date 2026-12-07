@@ -2,24 +2,39 @@ export default () => {
 
 	// setup object
 	const obj = {
-		u: navigator.userAgent,
-		l: navigator.language, // firefox appends the base language to navigator.languages in a worker, so only the primary one compares
-		h: navigator.hardwareConcurrency,
-		p: navigator.platform, // deprecated and frozen to one value per platform, which is what makes it compare cleanly
-		c: navigator.userAgentData?.platform ?? null, // the hint outlives it, but needs a chromium engine and a secure context
-		m: navigator.deviceMemory ?? null,
-		w: navigator.webdriver ?? null, // a worker does not expose this, so only tooling leaking it makes the two comparable
+		u: navigator.userAgent, // user agent
+		l: navigator.language, // primary language
+		h: navigator.hardwareConcurrency, // CPU cores
+		p: navigator.platform, // platform
+		c: navigator.userAgentData?.platform ?? null, // client hints platform
+		m: navigator.deviceMemory ?? null, // device memory
+		w: navigator.webdriver ?? null, // webdriver flag
 		v: null, // webgl vendor
 		r: null // webgl renderer
 	};
 
-	// the plain VENDOR and RENDERER parameters are masked to a generic name, the driver needs the debug extension
-	// sometimes they don't support canvas
+	// read the graphics driver
 	try {
-		const webgl = (new OffscreenCanvas(1, 1)).getContext("webgl"),
-			info = webgl.getExtension("WEBGL_debug_renderer_info");
-		obj.v = webgl.getParameter(info.UNMASKED_VENDOR_WEBGL);
-		obj.r = webgl.getParameter(info.UNMASKED_RENDERER_WEBGL);
+		const canvas = typeof document === "undefined" ? new OffscreenCanvas(1, 1) : document.createElement("canvas"),
+			webgl = canvas.getContext("webgl"),
+			renderer = webgl.getParameter(webgl.RENDERER);
+
+		// use the plain parameters if unmasked
+		if (renderer !== "WebKit WebGL") {
+			obj.v = webgl.getParameter(webgl.VENDOR);
+			obj.r = renderer;
+
+		// otherwise use the debug extension
+		} else {
+			const info = webgl.getExtension("WEBGL_debug_renderer_info");
+			if (info !== null) {
+				obj.v = webgl.getParameter(info.UNMASKED_VENDOR_WEBGL);
+				obj.r = webgl.getParameter(info.UNMASKED_RENDERER_WEBGL);
+			}
+		}
+
+		// release the context
+		webgl.getExtension("WEBGL_lose_context")?.loseContext();
 	} catch (e) {
 
 	}
