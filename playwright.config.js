@@ -3,7 +3,8 @@ import { defineConfig, devices } from '@playwright/test';
 import { url } from './e2e/server.js';
 
 // suites that only apply to chromium
-const chromiumOnly = ['**/spoof.test.js', '**/stealth.test.js'];
+const chromiumOnly = ['**/spoof.test.js', '**/stealth.test.js'],
+		chromiumLaunch = {args: ['--disable-gpu']}; // webkit rejects unknown flags
 
 /**
  * @see https://playwright.dev/docs/test-configuration
@@ -26,17 +27,14 @@ export default defineConfig({
 		baseURL: url,
 
 		/* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
-		trace: 'on-first-retry',
-		launchOptions: {
-    		args: ['--disable-gpu'] //, '--use-gl=swiftshader', '--disable-blink-features=AutomationControlled'
-  		}
+		trace: 'on-first-retry'
 	},
 
   /* Configure projects for major browsers */
 	projects: [
 		{
 			name: 'chromium',
-			use: { ...devices['Desktop Chrome'] },
+			use: { ...devices['Desktop Chrome'], launchOptions: chromiumLaunch },
 		},
 
 		/* Other browsers skip the chromium only suites */
@@ -55,7 +53,7 @@ export default defineConfig({
 		/* Test against mobile viewports. */
 		{
 			name: 'Mobile Chrome',
-			use: { ...devices['Pixel 5'] },
+			use: { ...devices['Pixel 5'], launchOptions: chromiumLaunch },
 			testIgnore: chromiumOnly
 		},
 		{
@@ -67,12 +65,12 @@ export default defineConfig({
 		/* Test against branded browsers. */
 		{
 			name: 'Microsoft Edge',
-			use: { ...devices['Desktop Edge'], channel: 'msedge' },
+			use: { ...devices['Desktop Edge'], channel: 'msedge', launchOptions: chromiumLaunch },
 			testIgnore: chromiumOnly
 		},
 		{
 			name: 'Google Chrome',
-			use: { ...devices['Desktop Chrome'], channel: 'chrome' },
+			use: { ...devices['Desktop Chrome'], channel: 'chrome', launchOptions: chromiumLaunch },
 			testIgnore: chromiumOnly
 		},
 	],

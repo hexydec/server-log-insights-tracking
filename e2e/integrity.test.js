@@ -45,7 +45,7 @@ test.describe("cross surface integrity", () => {
 			});
 		`);
 
-		// ignore the language, workers don't inherit the test locale
-		expect(Array.isArray(result) ? result.filter(key => key !== "l") : result).toEqual([]);
+		// ignore the language and user agent, firefox workers don't inherit the emulated values
+		expect(Array.isArray(result) ? result.filter(key => !["l", "u"].includes(key)) : result).toEqual([]);
 	});
 });
