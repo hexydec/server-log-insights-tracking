@@ -1,11 +1,12 @@
 {
 	"name": "server-log-insights-tracking",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "Tracking code for use with Server Log Insights",
 	"type": "module",
 	"main": "src/tracking.js",
 	"exports": {
-		".": "./src/tracking.js"
+		".": "./src/tracking.js",
+		"./src/robots.js": "./src/robots.js"
 	},
 	"scripts": {
 		"build": "vite build",
