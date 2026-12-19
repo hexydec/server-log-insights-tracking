@@ -9,7 +9,8 @@ const load = async (page, args) => {
 	await page.route(ORIGIN + "/**", route => route.fulfill({
 		contentType: "text/html",
 		body: `<!DOCTYPE html><body><script type="module">
-			import tracking from "/src/tracking.js";
+			import tracking, {consent} from "/src/tracking.js";
+			window.consent = consent;
 			tracking(${args});
 		<\/script>`
 	}));
@@ -68,5 +69,70 @@ test.describe("tracking", () => {
 			path: "/slid.json",
 			params: {s: "/", u: sent[0].params.u, f: "1"}
 		});
+	});
+});
+
+test.describe("consent", () => {
+
+	// hide the page, which sends navigate
+	const hide = page => page.evaluate(() => {
+		Object.defineProperty(document, "visibilityState", {value: "hidden", configurable: true});
+		document.dispatchEvent(new Event("visibilitychange"));
+	});
+
+	test("sends nothing and creates no userID when opted out", async ({page}) => {
+		await page.addInitScript(() => localStorage.setItem("slid-optout", "1"));
+		const sent = await load(page, "");
+		await hide(page);
+		await page.waitForTimeout(3000);
+		expect(sent).toHaveLength(0);
+		expect(await page.evaluate(() => localStorage.getItem("slid"))).toBeNull();
+	});
+
+	test("opting out stops the current page and deletes the userID", async ({page}) => {
+		const sent = await load(page, "");
+		await expect.poll(() => sent.length, {timeout: 10000}).toBe(1);
+
+		// opt out, then leave the page
+		expect(await page.evaluate(() => window.consent(false))).toBe(false);
+		await hide(page);
+		await page.waitForTimeout(1000);
+		expect(sent).toHaveLength(1);
+		expect(await page.evaluate(() => [localStorage.getItem("slid"), localStorage.getItem("slid-created"), sessionStorage.getItem("slid")])).toEqual([null, null, null]);
+		expect(await page.evaluate(() => localStorage.getItem("slid-optout"))).not.toBeNull();
+	});
+
+	test("opting back in resumes tracking with a new userID", async ({page}) => {
+		const sent = await load(page, "");
+		await expect.poll(() => sent.length, {timeout: 10000}).toBe(1);
+		const first = sent[0].params.u;
+
+		// opt out and reload, nothing is sent
+		await page.evaluate(() => window.consent(false));
+		await page.reload();
+		await page.waitForTimeout(3000);
+		expect(sent).toHaveLength(1);
+
+		// opt in and reload as a new visit
+		expect(await page.evaluate(() => window.consent(true))).toBe(true);
+		await page.reload();
+		await expect.poll(() => sent.length, {timeout: 10000}).toBe(2);
+		expect(await page.evaluate(() => localStorage.getItem("slid-optout"))).toBeNull();
+		expect(sent[1].params).toMatchObject({e: "init", f: "1"});
+		expect(sent[1].params.u).not.toBe(first);
+	});
+
+	test("reports the current state without changing it", async ({page}) => {
+		await load(page, "");
+		expect(await page.evaluate(() => [window.consent(), window.consent(null)])).toEqual([true, true]);
+		await page.evaluate(() => window.consent(false));
+		expect(await page.evaluate(() => [window.consent(), window.consent(null)])).toEqual([false, false]);
+		expect(await page.evaluate(() => localStorage.getItem("slid-optout"))).not.toBeNull();
+	});
+
+	test("uses the given storage key", async ({page}) => {
+		await load(page, `{key: "custom"}`);
+		await page.evaluate(() => window.consent(false, "custom"));
+		expect(await page.evaluate(() => [localStorage.getItem("custom-optout") !== null, localStorage.getItem("custom"), window.consent(null, "custom"), window.consent()])).toEqual([true, null, false, true]);
 	});
 });

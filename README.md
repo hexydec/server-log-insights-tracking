@@ -80,6 +80,31 @@ Then copy [`src/slid.php`](src/slid.php) into the root of your website, updating
 
 Each beacon is written as an Nginx combined log line, with the posted data moved into the querystring of a `GET` request, so Server Log Insights imports it like any other log. Parameters other than those below are dropped, and the referrer and user agent are escaped as Nginx does, so a crafted header can't add lines to the log.
 
+### Opting Out
+
+`consent()` opts the visitor in or out of tracking, and returns whether tracking is allowed:
+
+| Call | Effect |
+|------|--------|
+| `consent(false)` | Opts the visitor out. It stores an opt-out flag and deletes their user ID, and nothing more is sent, including from the page they are on |
+| `consent(true)` | Opts the visitor back in. They are given a new user ID on their next page view |
+| `consent()` | Changes nothing, so you can show whether the visitor has opted out |
+
+For example, from a button in your privacy policy:
+
+```javascript
+import tracking, {consent} from "server-log-insights-tracking";
+
+document.addEventListener("DOMContentLoaded", () => {
+	const button = document.querySelector(".optout");
+	tracking();
+	button.disabled = !consent();
+	button.addEventListener("click", () => button.disabled = !consent(false));
+});
+```
+
+If you set the `key` option, pass the same key as the second argument, `consent(false, "mykey")`.
+
 ## Data Collected
 
 An `init` request is sent when a visitor arrives on the site from elsewhere, and a `navigate` request each time a page is hidden or left.
@@ -103,6 +128,7 @@ An `init` request is sent when a visitor arrives on the site from elsewhere, and
 |---------|-----|-------------|
 | `localStorage` | `slid` | The user ID |
 | `localStorage` | `slid-created` | When the user ID was created, to expire it |
+| `localStorage` | `slid-optout` | When the visitor opted out, only set once they have |
 | `sessionStorage` | `slid` | The robot check verdict, reused by later pages in the same visit |
 
 The robot checks read properties of the browser and its graphics hardware to compare them for consistency, but only the verdict is sent. If storage is blocked, nothing is sent.

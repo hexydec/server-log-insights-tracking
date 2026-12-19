@@ -16,6 +16,23 @@ export const outbound = e => {
 	return value;
 };
 
+// opt the visitor in or out of tracking, or pass null to leave it unchanged, returns whether tracking is allowed
+export const consent = (allow = null, key = "slid") => {
+
+	// opt in
+	if (allow === true) {
+		localStorage.removeItem(key + "-optout");
+
+	// opt out, deleting the userID
+	} else if (allow === false) {
+		localStorage.setItem(key + "-optout", Date.now());
+		localStorage.removeItem(key);
+		localStorage.removeItem(key + "-created");
+		sessionStorage.removeItem(key);
+	}
+	return localStorage.getItem(key + "-optout") === null;
+};
+
 export default (options = {}) => {
 	let settings = {
 			expires: 365, // days the userID lasts
@@ -28,22 +45,24 @@ export default (options = {}) => {
 		first = 0, // first visit
 		cached = null; // robot verdict from an earlier page
 
-	// get the userID from local storage, or generate
+	// get the userID from local storage, or generate, unless the visitor has opted out
 	try {
-		const created = localStorage.getItem(settings.key + "-created");
-		cached = sessionStorage.getItem(settings.key);
-		user = localStorage.getItem(settings.key);
+		if (consent(null, settings.key)) {
+			const created = localStorage.getItem(settings.key + "-created");
+			cached = sessionStorage.getItem(settings.key);
+			user = localStorage.getItem(settings.key);
 
-		// create a new userID if there isn't one or it has expired
-		if (user === null || (created !== null && Number(created) + settings.expires * 86400000 < Date.now())) {
-			first = user === null ? 1 : 0;
-			user = crypto.randomUUID();
-			localStorage.setItem(settings.key, user);
-			localStorage.setItem(settings.key + "-created", Date.now());
+			// create a new userID if there isn't one or it has expired
+			if (user === null || (created !== null && Number(created) + settings.expires * 86400000 < Date.now())) {
+				first = user === null ? 1 : 0;
+				user = crypto.randomUUID();
+				localStorage.setItem(settings.key, user);
+				localStorage.setItem(settings.key + "-created", Date.now());
 
-		// add a created date to an existing ID without one
-		} else if (created === null) {
-			localStorage.setItem(settings.key + "-created", Date.now());
+			// add a created date to an existing ID without one
+			} else if (created === null) {
+				localStorage.setItem(settings.key + "-created", Date.now());
+			}
 		}
 	} catch (e) {
 		user = null;
@@ -70,13 +89,17 @@ export default (options = {}) => {
 			times = {}, // load times
 			exit = {}, // external link clicked
 
-			// send a request
-			send = data => fetch(settings.post ? settings.url : settings.url + "?" + new URLSearchParams(data), {
-				method: settings.post ? "POST" : "HEAD",
-				body: settings.post ? new URLSearchParams(data) : null,
-				credentials: "omit",
-				keepalive: true
-			}),
+			// send a request, unless the visitor opted out on this page
+			send = data => {
+				if (consent(null, settings.key)) {
+					fetch(settings.post ? settings.url : settings.url + "?" + new URLSearchParams(data), {
+						method: settings.post ? "POST" : "HEAD",
+						body: settings.post ? new URLSearchParams(data) : null,
+						credentials: "omit",
+						keepalive: true
+					});
+				}
+			},
 			navigate = () => {
 
 				// send the navigate event once per departure
